@@ -2,7 +2,7 @@
 name = "armature-webhooks"
 version = "0.7.0"
 edition = "2024"
-rust-version = "1.94.1"
+rust-version = "1.100"
 authors = ["Joseph Quinn <quinn.josephr@proton.me>"]
 license = "Apache-2.0"
 repository = "https://github.com/quinnjr/armature-webhooks"
@@ -12,8 +12,6 @@ keywords = ["webhooks", "events", "http", "notifications"]
 categories = ["web-programming", "asynchronous"]
 
 [dependencies]
-# Core dependencies
-armature-core = { version = "0.12" }
 async-trait = "0.1"
 thiserror = "2.0"
 tracing = "0.1"
