@@ -1,7 +1,7 @@
 //! Webhook payload types
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// A webhook payload to be sent
@@ -14,7 +14,8 @@ pub struct WebhookPayload {
     pub event: String,
 
     /// Timestamp when the event occurred
-    pub timestamp: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub timestamp: OffsetDateTime,
 
     /// The actual event data
     pub data: serde_json::Value,
@@ -30,7 +31,7 @@ impl WebhookPayload {
         Self {
             id: Uuid::new_v4().to_string(),
             event: event.into(),
-            timestamp: Utc::now(),
+            timestamp: OffsetDateTime::now_utc(),
             data: serde_json::Value::Null,
             metadata: None,
         }
@@ -55,7 +56,7 @@ impl WebhookPayload {
     }
 
     /// Set a custom timestamp
-    pub fn with_timestamp(mut self, timestamp: DateTime<Utc>) -> Self {
+    pub fn with_timestamp(mut self, timestamp: OffsetDateTime) -> Self {
         self.timestamp = timestamp;
         self
     }
@@ -127,10 +128,12 @@ pub struct WebhookDelivery {
     pub attempts: u32,
 
     /// Last attempt timestamp
-    pub last_attempt: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    pub last_attempt: Option<OffsetDateTime>,
 
     /// Next retry timestamp (if applicable)
-    pub next_retry: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    pub next_retry: Option<OffsetDateTime>,
 
     /// HTTP status code from last attempt
     pub last_status_code: Option<u16>,
@@ -142,16 +145,18 @@ pub struct WebhookDelivery {
     pub last_response_body: Option<String>,
 
     /// Created timestamp
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub created_at: OffsetDateTime,
 
     /// Updated timestamp
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub updated_at: OffsetDateTime,
 }
 
 impl WebhookDelivery {
     /// Create a new delivery record
     pub fn new(payload: WebhookPayload, endpoint_url: impl Into<String>) -> Self {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         Self {
             id: Uuid::new_v4().to_string(),
             payload,
@@ -171,26 +176,26 @@ impl WebhookDelivery {
     /// Record a successful delivery
     pub fn mark_succeeded(&mut self, status_code: u16, response_body: Option<String>) {
         self.status = WebhookDeliveryStatus::Succeeded;
-        self.last_attempt = Some(Utc::now());
+        self.last_attempt = Some(OffsetDateTime::now_utc());
         self.last_status_code = Some(status_code);
         self.last_response_body = response_body.map(|s| truncate_string(&s, 1024));
         self.last_error = None;
         self.next_retry = None;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
         self.attempts += 1;
     }
 
     /// Record a failed delivery
-    pub fn mark_failed(&mut self, error: String, next_retry: Option<DateTime<Utc>>) {
+    pub fn mark_failed(&mut self, error: String, next_retry: Option<OffsetDateTime>) {
         self.status = if next_retry.is_some() {
             WebhookDeliveryStatus::Failed
         } else {
             WebhookDeliveryStatus::PermanentlyFailed
         };
-        self.last_attempt = Some(Utc::now());
+        self.last_attempt = Some(OffsetDateTime::now_utc());
         self.last_error = Some(error);
         self.next_retry = next_retry;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
         self.attempts += 1;
     }
 
@@ -199,19 +204,19 @@ impl WebhookDelivery {
         &mut self,
         status_code: u16,
         response_body: Option<String>,
-        next_retry: Option<DateTime<Utc>>,
+        next_retry: Option<OffsetDateTime>,
     ) {
         self.status = if next_retry.is_some() {
             WebhookDeliveryStatus::Failed
         } else {
             WebhookDeliveryStatus::PermanentlyFailed
         };
-        self.last_attempt = Some(Utc::now());
+        self.last_attempt = Some(OffsetDateTime::now_utc());
         self.last_status_code = Some(status_code);
         self.last_response_body = response_body.map(|s| truncate_string(&s, 1024));
         self.last_error = Some(format!("HTTP {}", status_code));
         self.next_retry = next_retry;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
         self.attempts += 1;
     }
 }
@@ -239,6 +244,62 @@ fn truncate_string(s: &str, max_len: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use time::macros::datetime;
+
+    /// A payload body exactly as the 0.7 (chrono-based) sender produced it.
+    /// Receivers verify signatures over these bytes, so they must not change.
+    const CHRONO_PAYLOAD_JSON: &str = concat!(
+        r#"{"id":"evt_1","event":"user.created","#,
+        r#""timestamp":"2026-01-02T03:04:05.123400Z","data":{"user_id":"123"}}"#
+    );
+
+    #[test]
+    fn test_payload_wire_format_is_unchanged() {
+        let payload: WebhookPayload = serde_json::from_str(CHRONO_PAYLOAD_JSON).unwrap();
+        assert_eq!(payload.timestamp, datetime!(2026-01-02 03:04:05.1234 UTC));
+        assert_eq!(payload.to_json().unwrap(), CHRONO_PAYLOAD_JSON);
+        assert_eq!(payload.to_bytes().unwrap(), CHRONO_PAYLOAD_JSON.as_bytes());
+
+        let built = WebhookPayload::new("user.created")
+            .with_id("evt_1")
+            .with_timestamp(datetime!(2026-01-02 03:04:05 UTC))
+            .with_data(serde_json::json!({"user_id": "123"}));
+        assert_eq!(
+            built.to_json().unwrap(),
+            r#"{"id":"evt_1","event":"user.created","timestamp":"2026-01-02T03:04:05Z","data":{"user_id":"123"}}"#
+        );
+    }
+
+    #[test]
+    fn test_payload_with_offset_timestamp_is_sent_in_utc() {
+        let payload = WebhookPayload::new("user.created")
+            .with_id("evt_1")
+            .with_timestamp(datetime!(2026-01-02 05:04:05.12 +02:00))
+            .with_data(serde_json::json!({"user_id": "123"}));
+        assert_eq!(
+            payload.to_json().unwrap(),
+            r#"{"id":"evt_1","event":"user.created","timestamp":"2026-01-02T03:04:05.120Z","data":{"user_id":"123"}}"#
+        );
+    }
+
+    #[test]
+    fn test_delivery_wire_format_is_unchanged() {
+        let json = concat!(
+            r#"{"id":"dlv_1","payload":{"id":"evt_1","event":"user.created","#,
+            r#""timestamp":"2026-01-02T03:04:05Z","data":null},"#,
+            r#""endpoint_url":"https://example.com/webhook","status":"failed","attempts":1,"#,
+            r#""last_attempt":"2026-01-02T03:04:06.500Z","next_retry":null,"#,
+            r#""last_status_code":503,"last_error":"HTTP 503","last_response_body":null,"#,
+            r#""created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:06.500Z"}"#
+        );
+        let delivery: WebhookDelivery = serde_json::from_str(json).unwrap();
+        assert_eq!(
+            delivery.last_attempt,
+            Some(datetime!(2026-01-02 03:04:06.5 UTC))
+        );
+        assert_eq!(delivery.next_retry, None);
+        assert_eq!(serde_json::to_string(&delivery).unwrap(), json);
+    }
 
     #[test]
     fn test_payload_creation() {
@@ -304,7 +365,10 @@ mod tests {
         assert_eq!(delivery.attempts, 0);
 
         // Mark as failed with retry
-        delivery.mark_failed("Connection timeout".to_string(), Some(Utc::now()));
+        delivery.mark_failed(
+            "Connection timeout".to_string(),
+            Some(OffsetDateTime::now_utc()),
+        );
         assert_eq!(delivery.status, WebhookDeliveryStatus::Failed);
         assert_eq!(delivery.attempts, 1);
 

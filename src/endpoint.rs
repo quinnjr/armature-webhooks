@@ -2,10 +2,10 @@
 
 use crate::{Result, WebhookError};
 use armature_http_client::egress::EgressPolicy;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fmt;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// Custom endpoint header names that are refused (compared
@@ -90,16 +90,20 @@ pub struct WebhookEndpoint {
     pub headers: std::collections::HashMap<String, String>,
 
     /// Created timestamp
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub created_at: OffsetDateTime,
 
     /// Updated timestamp
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "crate::rfc3339")]
+    pub updated_at: OffsetDateTime,
 
     /// Last successful delivery timestamp
-    pub last_success: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    pub last_success: Option<OffsetDateTime>,
 
     /// Last failed delivery timestamp
-    pub last_failure: Option<DateTime<Utc>>,
+    #[serde(default, with = "crate::rfc3339::option")]
+    pub last_failure: Option<OffsetDateTime>,
 
     /// Consecutive failure count
     pub failure_count: u32,
@@ -165,7 +169,7 @@ impl WebhookEndpoint {
 
     /// Create a new endpoint with the given URL
     pub fn new(url: impl Into<String>) -> Self {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         Self {
             id: Uuid::new_v4().to_string(),
             url: url.into(),
@@ -233,35 +237,35 @@ impl WebhookEndpoint {
 
     /// Record a successful delivery
     pub fn record_success(&mut self) {
-        self.last_success = Some(Utc::now());
+        self.last_success = Some(OffsetDateTime::now_utc());
         self.failure_count = 0;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Record a failed delivery
     pub fn record_failure(&mut self) {
-        self.last_failure = Some(Utc::now());
+        self.last_failure = Some(OffsetDateTime::now_utc());
         self.failure_count += 1;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Disable the endpoint
     pub fn disable(&mut self) {
         self.enabled = false;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Enable the endpoint
     pub fn enable(&mut self) {
         self.enabled = true;
         self.failure_count = 0;
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
     }
 
     /// Regenerate the signing secret
     pub fn rotate_secret(&mut self) -> String {
         self.secret = generate_secret();
-        self.updated_at = Utc::now();
+        self.updated_at = OffsetDateTime::now_utc();
         self.secret.clone()
     }
 }
@@ -349,6 +353,39 @@ fn generate_secret() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_endpoint_wire_format_is_unchanged() {
+        // As written by the 0.7 (chrono-based) crate, plus the secret a
+        // stored record carries (it is never serialised).
+        let stored = concat!(
+            r#"{"id":"ep_1","url":"https://example.com/webhook","secret":"s","#,
+            r#""events":["user.created"],"enabled":true,"description":null,"headers":{},"#,
+            r#""created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05.123Z","#,
+            r#""last_success":"2026-01-02T03:04:05.123456789Z","last_failure":null,"#,
+            r#""failure_count":0}"#
+        );
+        let endpoint: WebhookEndpoint = serde_json::from_str(stored).unwrap();
+        assert_eq!(
+            endpoint.last_success,
+            Some(time::macros::datetime!(2026-01-02 03:04:05.123456789 UTC))
+        );
+        assert_eq!(
+            serde_json::to_string(&endpoint).unwrap(),
+            stored.replace(r#""secret":"s","#, "")
+        );
+
+        // Records without the optional timestamps still load.
+        let minimal = concat!(
+            r#"{"id":"ep_1","url":"https://example.com/webhook","secret":"s","#,
+            r#""events":[],"enabled":true,"description":null,"#,
+            r#""created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z","#,
+            r#""failure_count":0}"#
+        );
+        let endpoint: WebhookEndpoint = serde_json::from_str(minimal).unwrap();
+        assert_eq!(endpoint.last_success, None);
+        assert_eq!(endpoint.last_failure, None);
+    }
 
     const SECRET: &str = "custom-secret-that-is-at-least-32-bytes";
 

@@ -131,7 +131,7 @@ impl WebhookSignature {
             .parse()
             .map_err(|_| WebhookError::TimestampInvalid("Invalid timestamp format".to_string()))?;
 
-        let now = chrono::Utc::now().timestamp();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
         let age = (now - timestamp).unsigned_abs();
 
         if age > tolerance_secs {
@@ -177,7 +177,7 @@ impl WebhookSignature {
 
     /// Get current Unix timestamp as string
     fn current_timestamp() -> String {
-        chrono::Utc::now().timestamp().to_string()
+        time::OffsetDateTime::now_utc().unix_timestamp().to_string()
     }
 
     /// Parse a signature string into components
@@ -298,6 +298,26 @@ mod tests {
     }
 
     #[test]
+    fn test_sign_stamps_unix_seconds() {
+        let before = time::OffsetDateTime::now_utc().unix_timestamp();
+        let signature = signer().sign(b"payload");
+        let after = time::OffsetDateTime::now_utc().unix_timestamp();
+
+        let ts = signature
+            .strip_prefix("t=")
+            .and_then(|rest| rest.split_once(",v2="))
+            .map(|(ts, _)| ts)
+            .unwrap();
+        assert!(ts.bytes().all(|b| b.is_ascii_digit()));
+        let ts: i64 = ts.parse().unwrap();
+        assert!((before..=after).contains(&ts));
+        assert_eq!(
+            signature,
+            signer().sign_with_timestamp(b"payload", &ts.to_string())
+        );
+    }
+
+    #[test]
     fn test_sign_and_verify() {
         let payload = b"Hello, World!";
         let signature = signer().sign(payload);
@@ -337,7 +357,7 @@ mod tests {
 
     #[test]
     fn test_old_v1_format_is_rejected() {
-        let ts = chrono::Utc::now().timestamp().to_string();
+        let ts = time::OffsetDateTime::now_utc().unix_timestamp().to_string();
         let v1 = format!("t={ts},v1={}", "a".repeat(64));
         assert!(signer().verify(b"x", &v1, 300).is_err());
     }
@@ -351,7 +371,7 @@ mod tests {
 
     #[test]
     fn test_verify_expired_timestamp() {
-        let old_timestamp = (chrono::Utc::now().timestamp() - 1000).to_string();
+        let old_timestamp = (time::OffsetDateTime::now_utc().unix_timestamp() - 1000).to_string();
         let signature = signer().sign_with_timestamp(b"test payload", &old_timestamp);
         assert!(signer().verify(b"test payload", &signature, 60).is_err());
     }
@@ -415,7 +435,7 @@ mod tests {
         // Under v1, `t=T,v1=HMAC(secret, "T." || body)` was byte-for-byte the
         // GitHub signature of the body `"T." || body`. With the derived key the
         // two never coincide, in either direction.
-        let ts = chrono::Utc::now().timestamp().to_string();
+        let ts = time::OffsetDateTime::now_utc().unix_timestamp().to_string();
         let body = b"{\"a\":1}";
         let v2 = signer().sign_with_timestamp(body, &ts);
         let v2_hex = v2.split("v2=").nth(1).unwrap();

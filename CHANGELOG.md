@@ -9,6 +9,24 @@ Earlier changes are recorded in the workspace [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
+### Changed
+
+- Requires `armature-http-client` 0.4.
+- **Breaking:** replaced `chrono` with `time` 0.3 (`chrono` is unmaintained, RUSTSEC-2026-0543). Every public timestamp is now a `time::OffsetDateTime` (always written as UTC) instead of `chrono::DateTime<chrono::Utc>`:
+  - `WebhookPayload::timestamp`; `WebhookPayload::with_timestamp(DateTime<Utc>)` → `with_timestamp(OffsetDateTime)`
+  - `WebhookDelivery::created_at`, `updated_at`; `last_attempt`, `next_retry` (`Option<DateTime<Utc>>` → `Option<OffsetDateTime>`)
+  - `WebhookDelivery::mark_failed(String, Option<DateTime<Utc>>)` and `mark_failed_with_status(u16, Option<String>, Option<DateTime<Utc>>)` now take `Option<OffsetDateTime>`
+  - `WebhookEndpoint::created_at`, `updated_at`; `last_success`, `last_failure` (`Option<DateTime<Utc>>` → `Option<OffsetDateTime>`)
+
+  The wire format is unchanged: payload bodies (which receivers verify signatures over), delivery records and endpoint records serialise timestamps byte-for-byte as chrono did (RFC 3339, UTC, `Z`, 0/3/6/9 fractional digits), and JSON written by earlier versions, or any RFC 3339 value, still deserialises. The `t=<unix seconds>,v2=<hex>` signature header is unchanged. Users only need to switch code that reads or builds these fields from `chrono` to `time` (e.g. `Utc::now()` → `OffsetDateTime::now_utc()`); a non-UTC `OffsetDateTime` passed to `with_timestamp` is sent converted to UTC.
+- Raised the MSRV to Rust 1.100 (`rust-version = "1.100"`); the CI MSRV job now checks on 1.100.0.
+
+### Removed
+
+- Dropped the unused dependency `armature-core`.
+
 ## [0.7.0] - 2026-10-29
 
 ### Changed
