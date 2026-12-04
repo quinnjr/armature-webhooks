@@ -6,10 +6,10 @@ use crate::{
 };
 use armature_http_client::egress::EgressError;
 use bytes::Bytes;
-use chrono::Utc;
 use futures::stream::StreamExt;
 use reqwest::Client;
 use std::sync::Arc;
+use time::OffsetDateTime;
 use tracing::{debug, error, info, warn};
 
 /// Client for sending webhook deliveries
@@ -336,7 +336,7 @@ impl WebhookClient {
 
                     let next_retry = if should_retry {
                         let delay = policy.delay_for_attempt(attempt);
-                        Some(Utc::now() + chrono::Duration::from_std(delay).unwrap_or_default())
+                        Some(retry_at(delay))
                     } else {
                         None
                     };
@@ -367,7 +367,7 @@ impl WebhookClient {
                     let should_retry = policy.should_retry(attempt);
                     let next_retry = if should_retry {
                         let delay = policy.delay_for_attempt(attempt);
-                        Some(Utc::now() + chrono::Duration::from_std(delay).unwrap_or_default())
+                        Some(retry_at(delay))
                     } else {
                         None
                     };
@@ -467,9 +467,31 @@ impl Default for WebhookClient {
     }
 }
 
+/// The instant a retry after `delay` is due. A delay too large to add to the
+/// current time falls back to "now", as the chrono-based version did.
+fn retry_at(delay: std::time::Duration) -> OffsetDateTime {
+    let now = OffsetDateTime::now_utc();
+    time::Duration::try_from(delay)
+        .ok()
+        .and_then(|delay| now.checked_add(delay))
+        .unwrap_or(now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_retry_at() {
+        let before = OffsetDateTime::now_utc();
+        let at = retry_at(std::time::Duration::from_secs(10));
+        assert!(at >= before + std::time::Duration::from_secs(10));
+        assert!(at <= OffsetDateTime::now_utc() + std::time::Duration::from_secs(10));
+
+        // Unrepresentable delays fall back to "now" instead of panicking.
+        let at = retry_at(std::time::Duration::MAX);
+        assert!(at >= before && at <= OffsetDateTime::now_utc());
+    }
     use crate::WebhookEndpoint;
     use armature_http_client::egress::{EgressPolicy, HostResolver};
     use std::net::SocketAddr;
