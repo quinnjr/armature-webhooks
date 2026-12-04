@@ -9,8 +9,11 @@ Earlier changes are recorded in the workspace [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
 ### Changed
 
+- Requires `armature-http-client` 0.4.
 - **Breaking:** replaced `chrono` with `time` 0.3 (`chrono` is unmaintained, RUSTSEC-2026-0543). Every public timestamp is now a `time::OffsetDateTime` (always written as UTC) instead of `chrono::DateTime<chrono::Utc>`:
   - `WebhookPayload::timestamp`; `WebhookPayload::with_timestamp(DateTime<Utc>)` → `with_timestamp(OffsetDateTime)`
   - `WebhookDelivery::created_at`, `updated_at`; `last_attempt`, `next_retry` (`Option<DateTime<Utc>>` → `Option<OffsetDateTime>`)
