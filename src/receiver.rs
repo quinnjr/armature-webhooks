@@ -393,7 +393,7 @@ mod tests {
         headers.insert("X-Webhook-Signature".to_string(), signer().sign(b"p"));
         assert!(r.verify_from_headers(b"p", &headers).unwrap());
 
-        let ts = (chrono::Utc::now().timestamp() - 1).to_string();
+        let ts = (time::OffsetDateTime::now_utc().unix_timestamp() - 1).to_string();
         headers.insert(
             "X-Webhook-Signature".to_string(),
             signer().sign_with_timestamp(b"p", &ts),
